@@ -25,8 +25,26 @@ function probeThat(versionOrError) {
 }
 
 describe("inspectExtractedBinary (post-extraction CUA diagnostics)", () => {
-  it("reports missing when the executable is absent", async () => {
+  it("reports missing when the executable is absent from an empty cache", async () => {
     const dir = makeCache({});
+    try {
+      const result = await inspectExtractedBinary(dir);
+      expect(result.present).toBe(false);
+      expect(result.regularFile).toBe(false);
+      expect(result.size).toBeNull();
+      expect(result.sha256).toBeNull();
+      expect(result.version).toBeNull();
+      expect(result.versionError).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports missing executable when other archive entries were extracted", async () => {
+    const dir = makeCache({
+      "cua-cursor-theme.exe": Buffer.from("MZ"),
+      "cua_driver_sdk.dll": Buffer.from("MZ"),
+    });
     try {
       const result = await inspectExtractedBinary(dir);
       expect(result.present).toBe(false);

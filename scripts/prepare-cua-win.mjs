@@ -161,29 +161,56 @@ async function officialBinary() {
   }
   const archive = join(cache, release.file);
   await writeFile(archive, bytes);
-  await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-    "Expand-Archive -LiteralPath $env:OMB_CUA_ARCHIVE -DestinationPath $env:OMB_CUA_EXTRACT"], {
-    env: { ...process.env, OMB_CUA_ARCHIVE: archive, OMB_CUA_EXTRACT: cache },
-    timeout: 60_000,
-    windowsHide: true,
-  });
+  // Capture Expand-Archive exit code and stderr so extraction failures are
+  // classified instead of surfacing as a raw child-process throw.
+  let expandExitCode = null;
+  let expandStderr = "";
+  try {
+    await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "Expand-Archive -LiteralPath $env:OMB_CUA_ARCHIVE -DestinationPath $env:OMB_CUA_EXTRACT"], {
+      env: { ...process.env, OMB_CUA_ARCHIVE: archive, OMB_CUA_EXTRACT: cache },
+      timeout: 60_000,
+      windowsHide: true,
+    });
+  } catch (error) {
+    expandExitCode = typeof error?.code === "number" ? error.code : null;
+    expandStderr = String(error?.stderr ?? error?.message ?? error);
+  }
 
   // Post-extraction inspection: classify what Expand-Archive left behind before
   // trusting (or re-checking) the executable. Logged on every run so a
   // disappearance is visible instead of mysterious.
   const cacheContents = await readdir(cache);
   console.log(`CUA extraction cache contents: ${JSON.stringify(cacheContents)}`);
+  const extractedEntries = cacheContents.filter((name) => name !== release.file);
   const extracted = await inspectExtractedBinary(cache);
   console.log(`CUA extraction inspected: present=${extracted.present} regularFile=${extracted.regularFile} size=${extracted.size ?? "n/a"} sha256=${extracted.sha256 ?? "n/a"}`);
+
+  if (expandExitCode !== null) {
+    throw new Error(
+      `Expand-Archive failed with exit code ${expandExitCode}: ${expandStderr}. ` +
+      `Archive ${release.file} passed SHA-256 verification but was not extracted. ` +
+      `Cache contents: ${JSON.stringify(cacheContents)}.`,
+    );
+  }
+  if (extractedEntries.length === 0) {
+    throw new Error(
+      `Expand-Archive completed with exit code 0 but extracted no files into ${cache}. ` +
+      `Archive ${release.file} may be empty or the extraction destination may be incorrect. ` +
+      `Cache contents: ${JSON.stringify(cacheContents)}.`,
+    );
+  }
   if (!extracted.present) {
     throw new Error(
-      `CUA executable missing after extraction: expected ${extracted.candidate} to be extracted from ${release.file}; ` +
-      "the archive member or destination path may not match this runner's Expand-Archive behaviour",
+      `CUA executable missing after extraction: expected ${extracted.candidate} to be extracted from ${release.file}. ` +
+      `Extracted entries: ${JSON.stringify(extractedEntries)}. ` +
+      "the archive member or destination path may not match this runner's Expand-Archive behaviour.",
     );
   }
   if (!extracted.regularFile) {
     throw new Error(
-      `CUA executable is not a regular file after extraction: ${extracted.candidate} (size ${extracted.size})`,
+      `CUA executable is not a regular file after extraction: ${extracted.candidate} (size ${extracted.size}). ` +
+      `Extracted entries: ${JSON.stringify(extractedEntries)}`,
     );
   }
 
@@ -199,6 +226,7 @@ async function officialBinary() {
     throw new Error(
       `CUA executable disappeared after extraction: ${rechecked.candidate} was present immediately after Expand-Archive ` +
       `but missing before validation${signal.error ? ` (Defender signal unavailable: ${signal.error})` : ""}${evidence}. ` +
+      `Cache contents at disappearance: ${JSON.stringify(cacheContents)}. ` +
       "This is a filesystem-interference signal, not a confirmed Defender attribution.",
     );
   }
