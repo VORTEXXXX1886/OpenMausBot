@@ -87,7 +87,8 @@ describe("inspectExtractedBinary (post-extraction CUA diagnostics)", () => {
       const result = await inspectExtractedBinary(dir);
       expect(result.present).toBe(true);
       expect(result.regularFile).toBe(false);
-      expect(result.size).toBe(0);
+      // A directory is not a regular file; its reported size is platform-dependent
+      // (0 on some Windows images, 4096 on Ubuntu), so assert on type, not size.
       expect(result.sha256).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -96,6 +97,9 @@ describe("inspectExtractedBinary (post-extraction CUA diagnostics)", () => {
 
   it("rejects a symlink named cua-driver.exe", async () => {
     const dir = makeCache({});
+    // Create a real target first so the symlink resolves; otherwise it is broken
+    // and existsSync returns false on every platform.
+    writeFileSync(join(dir, "some-other-file.exe"), Buffer.from("MZ"));
     try {
       symlinkSync(join(dir, "some-other-file.exe"), join(dir, "cua-driver.exe"));
     } catch {
@@ -107,6 +111,7 @@ describe("inspectExtractedBinary (post-extraction CUA diagnostics)", () => {
       const result = await inspectExtractedBinary(dir);
       expect(result.present).toBe(true);
       expect(result.regularFile).toBe(false);
+      // Symlinks are rejected: no content hash is read through them.
       expect(result.sha256).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });

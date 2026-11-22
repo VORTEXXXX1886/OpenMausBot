@@ -1,6 +1,6 @@
 // Stage the Windows CUA executable and native SDK outside ASAR.
 import { createHash } from "node:crypto";
-import { copyFile, lstat, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
@@ -171,6 +171,8 @@ async function officialBinary() {
   // Post-extraction inspection: classify what Expand-Archive left behind before
   // trusting (or re-checking) the executable. Logged on every run so a
   // disappearance is visible instead of mysterious.
+  const cacheContents = await readdir(cache);
+  console.log(`CUA extraction cache contents: ${JSON.stringify(cacheContents)}`);
   const extracted = await inspectExtractedBinary(cache);
   console.log(`CUA extraction inspected: present=${extracted.present} regularFile=${extracted.regularFile} size=${extracted.size ?? "n/a"} sha256=${extracted.sha256 ?? "n/a"}`);
   if (!extracted.present) {
